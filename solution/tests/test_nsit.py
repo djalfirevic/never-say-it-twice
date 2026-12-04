@@ -159,6 +159,11 @@ class ConditionTest(RepoTest):
         problems = store.stale_refs(self.root, ["src/payments/charge.py", "README.md"])
         self.assertEqual(problems, [{"ref": "src/payments/charge.py", "moved_to": "src/billing/charge.py"}])
 
+    def test_file_without_extension_is_not_stale(self):
+        write(self.root, "Makefile", "test:\n\tjest\n")
+        self.assertEqual(store.stale_refs(self.root, ["Makefile", "Dockerfile"]),
+                         [{"ref": "Dockerfile", "moved_to": None}])
+
 
 class ScopeTest(unittest.TestCase):
     def test_globs(self):
@@ -280,11 +285,28 @@ class HookTest(RepoTest):
     def test_lesson_holds_back_first_matching_command(self):
         self.add(text="Run tests with pnpm test, not npm test", why="npm test fails: no package-lock",
                  kind="lesson", scope={"commands": ["^npm (run )?test"]})
+        state.record_failure(self.root, "npm test 2>&1")
         bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
         first = self.run_hook("PreToolUse", bash)["hookSpecificOutput"]
         self.assertEqual(first["permissionDecision"], "deny")
         self.assertIn("pnpm test", first["permissionDecisionReason"])
         self.assertNotIn("permissionDecision", self.run_hook("PreToolUse", bash).get("hookSpecificOutput", {}))
+
+    def test_lesson_holds_back_command_even_after_prompt_showed_it(self):
+        self.add(text="Run tests with pnpm test, not npm test", why="npm test fails: no package-lock",
+                 kind="lesson", scope={"keywords": ["tests"], "commands": ["npm (run )?test"]})
+        state.record_failure(self.root, "npm test")
+        self.assertIn("pnpm test", self.context(self.run_hook("UserPromptSubmit", {"prompt": "Run the tests"})))
+        bash = {"tool_name": "Bash", "tool_input": {"command": "npm test 2>&1 | tail -20"}}
+        self.assertEqual(self.run_hook("PreToolUse", bash)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotIn("permissionDecision", self.run_hook("PreToolUse", bash).get("hookSpecificOutput", {}))
+
+    def test_lesson_lets_a_command_that_never_failed_run(self):
+        self.add(text="Run tests with CI=1 npm test", why="plain npm test hangs in watch mode",
+                 kind="lesson", scope={"commands": ["npm (run )?test"]})
+        state.record_failure(self.root, "npm test")
+        fixed = {"tool_name": "Bash", "tool_input": {"command": "CI=1 npm test > /dev/null"}}
+        self.assertNotIn("permissionDecision", self.run_hook("PreToolUse", fixed).get("hookSpecificOutput", {}))
 
     def test_keyword_rule_on_prompt(self):
         self.add(text="Bump the version in Info.plist too", why="App Store rejects mismatches",

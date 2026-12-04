@@ -77,6 +77,19 @@ def failure_count(project_dir, command):
     return 0
 
 
+def command_parts(command):
+    """The pieces of a command line, without redirections, so `x 2>&1 | tail` and `x` share the part `x`."""
+    text = re.sub(r"\d*(?:&>>?|>>?&?|<)\s*\S+", " ", command or "")
+    return {normalize_command(part) for part in re.split(r"\|\||&&|\|&|[|;&\n]", text) if part.strip()}
+
+
+def failed_before(project_dir, command):
+    """True when a part of this command is a part of a command that failed in this project."""
+    parts = command_parts(secrets.redact(command or "", project_dir))
+    data = store._read_json(_failures_path(project_dir), {"commands": []})
+    return any(parts & command_parts(entry["command"]) for entry in data["commands"])
+
+
 def clear_failure(project_dir, command):
     cmd = secrets.redact(normalize_command(command), project_dir)
     with store.locked(project_dir):

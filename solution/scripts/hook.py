@@ -311,6 +311,25 @@ def on_pre_tool(payload, root, session):
                                % (memory["id"], memory["text"][:80])})
         return
 
+    if command is not None:
+        # Context that arrives with a command comes too late: the command already runs. A lesson learned from a
+        # failure must change the command, so a matching command that already failed here is held back once per
+        # session, also when the prompt already showed the lesson. A command that never failed runs.
+        held = session.setdefault("held", [])
+        lessons = [m for m in memories if m["kind"] == "lesson" and not m.get("enforce")
+                   and m["id"] not in held and scope.command_applies(m, command)]
+        if lessons and not state.failed_before(root, command):
+            lessons = []
+        if lessons:
+            held.extend(m["id"] for m in lessons)
+            session["injected"].extend(m["id"] for m in lessons if m["id"] not in session["injected"])
+            emit({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "Not run yet: a lesson this project learned applies to this command. "
+                                            "Adjust the command if it applies, then run it again:\n" +
+                                            "\n".join(line_for(m) for m in lessons)},
+                  "systemMessage": "never-say-it-twice: applied a stored lesson before running the command"})
+            return
     relevant = []
     for memory in memories:
         if memory["id"] in session["injected"] or memory.get("enforce"):
@@ -321,18 +340,6 @@ def on_pre_tool(payload, root, session):
     sections = []
     if relevant:
         session["injected"].extend(m["id"] for m in relevant)
-        lessons = [m for m in relevant if m["kind"] == "lesson" and command is not None
-                   and scope.command_applies(m, command)]
-        if lessons:
-            # Context that arrives with a command comes too late: the command already runs. A lesson learned from
-            # a failure must change the command, so the first matching run in a session is held back once.
-            emit({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": "Not run yet: a lesson this project learned applies to this command. "
-                                            "Adjust the command if it applies, then run it again:\n" +
-                                            "\n".join(line_for(m) for m in lessons)},
-                  "systemMessage": "never-say-it-twice: applied a stored lesson before running the command"})
-            return
         target = ", ".join(paths[:3]) if paths else "this command"
         sections.append("Project memory for %s:\n%s" % (target, "\n".join(line_for(m) for m in relevant)))
     if command is not None:

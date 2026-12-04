@@ -528,11 +528,9 @@ def stale_refs(project_dir, refs, rename_map=None):
     """Refs that no longer exist, each with a suggested replacement when git saw a rename."""
     problems = []
     for ref in refs or []:
-        if any(ch in ref for ch in "*?{"):
+        if any(ch in ref for ch in "*?{") or os.path.exists(os.path.join(project_dir, ref.rstrip("/"))):
             continue
         if looks_like_path(ref):
-            if os.path.exists(os.path.join(project_dir, ref.rstrip("/"))):
-                continue
             if rename_map is None:
                 rename_map = gitutil.renames(project_dir)
             moved = rename_map.get(ref.rstrip("/"))
