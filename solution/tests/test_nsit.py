@@ -191,7 +191,8 @@ class ShellTest(unittest.TestCase):
                         "echo 'git push --force' | sh", "env -S 'git push -f'", "xargs -I{} git push --force",
                         "git push --forc", "git push --for origin", "bash -o posix -c 'git push -f'",
                         "bash +x -c 'git push -f'", "xargs -i git push --force", "xargs -l git push -f",
-                        "frobnicate --wrap git push --force"]:
+                        "frobnicate --wrap git push --force", "bash -oc posix 'git push -f'",
+                        "bash -Oc extglob 'git push --force'"]:
             self.assertTrue(shell.matches("git push --force", command), command)
         self.assertFalse(shell.matches("git push --force", "echo 'git push --force' > notes.txt"))
 
@@ -275,6 +276,15 @@ class HookTest(RepoTest):
         self.assertIn("Use Decimal for money", self.context(out))
         out = self.run_hook("PreToolUse", {"tool_name": "Edit", "tool_input": {"file_path": path}})
         self.assertNotIn("Decimal", self.context(out))
+
+    def test_lesson_holds_back_first_matching_command(self):
+        self.add(text="Run tests with pnpm test, not npm test", why="npm test fails: no package-lock",
+                 kind="lesson", scope={"commands": ["^npm (run )?test"]})
+        bash = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
+        first = self.run_hook("PreToolUse", bash)["hookSpecificOutput"]
+        self.assertEqual(first["permissionDecision"], "deny")
+        self.assertIn("pnpm test", first["permissionDecisionReason"])
+        self.assertNotIn("permissionDecision", self.run_hook("PreToolUse", bash).get("hookSpecificOutput", {}))
 
     def test_keyword_rule_on_prompt(self):
         self.add(text="Bump the version in Info.plist too", why="App Store rejects mismatches",

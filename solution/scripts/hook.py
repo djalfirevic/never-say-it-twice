@@ -321,6 +321,18 @@ def on_pre_tool(payload, root, session):
     sections = []
     if relevant:
         session["injected"].extend(m["id"] for m in relevant)
+        lessons = [m for m in relevant if m["kind"] == "lesson" and command is not None
+                   and scope.command_applies(m, command)]
+        if lessons:
+            # Context that arrives with a command comes too late: the command already runs. A lesson learned from
+            # a failure must change the command, so the first matching run in a session is held back once.
+            emit({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "Not run yet: a lesson this project learned applies to this command. "
+                                            "Adjust the command if it applies, then run it again:\n" +
+                                            "\n".join(line_for(m) for m in lessons)},
+                  "systemMessage": "never-say-it-twice: applied a stored lesson before running the command"})
+            return
         target = ", ".join(paths[:3]) if paths else "this command"
         sections.append("Project memory for %s:\n%s" % (target, "\n".join(line_for(m) for m in relevant)))
     if command is not None:

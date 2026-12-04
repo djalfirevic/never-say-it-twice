@@ -69,22 +69,13 @@ def _strip_wrappers(words, depth):
     return words[i:], nested
 
 
-def _shell_script(words):
-    """The script of `bash -c '...'`, also with clusters such as -lc, -ec, -xc and with options before it.
-    Any later `-c` counts (fail closed); the script is the next word that is not an option or an option value."""
+def _shell_scripts(words):
+    """The possible scripts of `bash -c '...'` (also -lc, -ec, -oc ... and options before it), or None when the
+    shell is not given -c. Option values cannot always be told apart from the script, so every later word that
+    is not an option is returned and parsed (fail closed)."""
     for index, word in enumerate(words[1:], 1):
         if word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
-            skip_next = False
-            for later in words[index + 1:]:
-                if skip_next:
-                    skip_next = False
-                    continue
-                if later in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
-                    skip_next = True
-                    continue
-                if not later.startswith(("-", "+")):
-                    return later
-            return ""
+            return [later for later in words[index + 1:] if not later.startswith(("-", "+"))]
     return None
 
 
@@ -105,9 +96,10 @@ def simple_commands(command, depth=0):
         found.extend(nested)
         if words:
             name = words[0].rsplit("/", 1)[-1]
-            script = _shell_script(words) if name in SHELLS else None
-            if script is not None:
-                found.extend(simple_commands(script, depth + 1))
+            scripts = _shell_scripts(words) if name in SHELLS else None
+            if scripts is not None:
+                for script in scripts:
+                    found.extend(simple_commands(script, depth + 1))
             elif name == "eval":
                 found.extend(simple_commands(" ".join(words[1:]), depth + 1))
             elif name in SHELLS and separator == "|" and previous and len([w for w in words[1:] if not w.startswith("-")]) == 0:
