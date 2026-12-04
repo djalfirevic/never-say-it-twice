@@ -189,7 +189,9 @@ class ShellTest(unittest.TestCase):
         for command in ["sudo -u root git push --force", "nice -n 5 git push -f", "timeout -s KILL 30 git push -f",
                         "bash -lc 'git push --force'", "sh -ec \"git push -f\"", "eval git push --force",
                         "echo 'git push --force' | sh", "env -S 'git push -f'", "xargs -I{} git push --force",
-                        "git push --forc", "git push --for origin"]:
+                        "git push --forc", "git push --for origin", "bash -o posix -c 'git push -f'",
+                        "bash +x -c 'git push -f'", "xargs -i git push --force", "xargs -l git push -f",
+                        "frobnicate --wrap git push --force"]:
             self.assertTrue(shell.matches("git push --force", command), command)
         self.assertFalse(shell.matches("git push --force", "echo 'git push --force' > notes.txt"))
 

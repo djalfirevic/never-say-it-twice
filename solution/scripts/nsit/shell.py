@@ -18,7 +18,7 @@ VALUE_OPTIONS = {
     "ionice": {"-c", "-n", "-p"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "stdbuf": {"-i", "-o", "-e"},
-    "xargs": {"-I", "-i", "-n", "-P", "-L", "-l", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter",
+    "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--arg-file", "--delimiter",
               "--max-args", "--max-procs", "--max-lines", "--replace"},
     "time": {"-f", "-o", "--format", "--output"},
     "taskset": {"-c", "--cpu-list"},
@@ -70,13 +70,21 @@ def _strip_wrappers(words, depth):
 
 
 def _shell_script(words):
-    """The script of `bash -c '...'`, also with flag clusters such as -lc, -ec, -xc. None when not a -c call."""
+    """The script of `bash -c '...'`, also with clusters such as -lc, -ec, -xc and with options before it.
+    Any later `-c` counts (fail closed); the script is the next word that is not an option or an option value."""
     for index, word in enumerate(words[1:], 1):
         if word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
-            rest = [w for w in words[index + 1:] if not w.startswith("-")]
-            return rest[0] if rest else ""
-        if not word.startswith("-"):
-            return None
+            skip_next = False
+            for later in words[index + 1:]:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if later in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
+                    skip_next = True
+                    continue
+                if not later.startswith(("-", "+")):
+                    return later
+            return ""
     return None
 
 
@@ -151,12 +159,16 @@ def matches(guarded, command):
         return False
     for words in simple_commands(command):
         words = _expand_abbreviations(words, long_flags)
-        plain = _plain(words)
-        if not plain or plain[0].rsplit("/", 1)[-1] != want_plain[0]:
-            continue
-        rest = iter(plain[1:])
-        if all(any(word == want for word in rest) for want in want_plain[1:]) and want_flags <= _flags(words):
-            return True
+        # Try every position where the program name appears, not only the first word: a wrapper the parser
+        # does not know (or misreads) then cannot hide the command. Quoted text stays one word, so
+        # `echo 'git push --force'` is not a match.
+        for start, word in enumerate(words):
+            if word.rsplit("/", 1)[-1] != want_plain[0]:
+                continue
+            tail = words[start:]
+            rest = iter(_plain(tail)[1:])
+            if all(any(w == want for w in rest) for want in want_plain[1:]) and want_flags <= _flags(tail):
+                return True
     return False
 
 
