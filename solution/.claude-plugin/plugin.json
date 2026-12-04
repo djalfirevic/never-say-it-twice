@@ -1,5 +1,13 @@
 {
   "name": "never-say-it-twice",
-  "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "version": "1.0.0",
+  "description": "Project memory for Claude Code: keeps what was agreed and why, ends rules when their condition is met, brings each rule up only where it applies, learns from failures, keeps CLAUDE.md clean, and blocks rules that keep getting broken.",
+  "author": { "name": "Djuro Alfirevic" },
+  "keywords": ["memory", "rules", "claude-md", "hooks", "decisions"],
+  "mcpServers": {
+    "memory": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/mcp_server.py"]
+    }
+  }
 }
