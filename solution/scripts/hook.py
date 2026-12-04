@@ -11,7 +11,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from nsit import gitutil, instructions, scope, secrets, state, store  # noqa: E402
+from nsit import gitutil, instructions, scope, secrets, shell, state, store  # noqa: E402
 
 TOOL_PREFIX = "mcp__plugin_never-say-it-twice_memory__"
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
@@ -124,7 +124,7 @@ def sync_written_guards(root):
                 "written_in": where,
                 "scope": {"commands": [pattern]},
                 "applies_to": "any shell command that runs `%s`" % command,
-                "enforce": {"tool": "Bash", "pattern": pattern, "mode": "remind"},
+                "enforce": {"tool": "Bash", "pattern": pattern, "command": command, "mode": "remind"},
             })
             existing.add(pattern)
             added.append(memory)
@@ -250,12 +250,24 @@ def _touched_paths(root, tool_name, tool_input):
     return []
 
 
+def _command_hits(enforce, command):
+    """A guarded command matches on the parsed command line, so wrappers, `bash -c`, flag order and short/long
+    flags do not get around it. A plain regex guard is tried on the whole line and on each simple command."""
+    if enforce.get("command"):
+        return shell.matches(enforce["command"], command)
+    return any(scope.safe_search(enforce["pattern"], text) for text in [command] + shell.segments_text(command))
+
+
 def on_pre_tool(payload, root, session):
     tool_name = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input") or {}
     if tool_name.startswith(TOOL_PREFIX):
-        emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                     "permissionDecisionReason": "never-say-it-twice memory tool"}})
+        # Only calls that add or read are approved without a prompt. Retiring, replacing or re-guarding a rule
+        # weakens what is kept, so those go through the person's normal permission settings.
+        name = tool_name[len(TOOL_PREFIX):]
+        if name in ("recall", "check_instructions") or (name == "remember" and not tool_input.get("replaces")):
+            emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                         "permissionDecisionReason": "never-say-it-twice: adds to or reads memory"}})
         return
     command = tool_input.get("command") if tool_name == "Bash" else None
     paths = _touched_paths(root, tool_name, tool_input)
@@ -267,9 +279,12 @@ def on_pre_tool(payload, root, session):
             continue
         hit = False
         if enforce["tool"] == "Bash" and command is not None:
-            hit = scope.safe_search(enforce["pattern"], command)
+            hit = _command_hits(enforce, command)
         elif enforce["tool"] == "Edit" and tool_name in EDIT_TOOLS:
             hit = any(scope.glob_matches(enforce["pattern"], p) for p in paths)
+        elif enforce["tool"] == "Edit" and command is not None:
+            written = [scope.relative(root, p) for p in shell.written_paths(command)]
+            hit = any(rel and scope.glob_matches(enforce["pattern"], rel) for rel in written)
         if not hit:
             continue
         first_time = enforce["mode"] == "remind"

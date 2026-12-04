@@ -221,7 +221,10 @@ def _validate_enforce(enforce):
     mode = enforce.get("mode") or "remind"
     if mode not in ENFORCE_MODES:
         raise StoreError("enforce.mode must be remind or block")
-    return {"tool": tool, "pattern": pattern, "mode": mode}
+    clean = {"tool": tool, "pattern": pattern, "mode": mode}
+    if tool == "Bash" and (enforce.get("command") or "").strip():
+        clean["command"] = enforce["command"].strip()
+    return clean
 
 
 def _new_id(text):

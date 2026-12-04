@@ -11,7 +11,7 @@ import unittest
 SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")
 sys.path.insert(0, SCRIPTS)
 
-from nsit import instructions, scope, secrets, state, store  # noqa: E402
+from nsit import instructions, scope, secrets, shell, state, store  # noqa: E402
 
 # Fake credentials, built from parts so the repo's own secret scan does not flag this file.
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -175,6 +175,28 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(scope.keyword_applies(memory, "fix the released flag"))
 
 
+class ShellTest(unittest.TestCase):
+    def test_guard_survives_wrappers_flags_and_subshells(self):
+        for command in ["git push --force", "sudo git push -f origin main", "git -C repo push origin --force",
+                        "cd x && bash -c 'git push --force'", "FOO=1 env git push -f", "echo $(git push -f)",
+                        "git status\ngit push --force"]:
+            self.assertTrue(shell.matches("git push --force", command), command)
+        for command in ["git push origin main", "git push --force-with-lease", "echo 'git push --force'",
+                        "git pull --force"]:
+            self.assertFalse(shell.matches("git push --force", command), command)
+
+    def test_combined_short_flags(self):
+        self.assertTrue(shell.matches("rm -rf build", "rm -fr build"))
+        self.assertTrue(shell.matches("rm -rf build", "rm --recursive --force build"))
+        self.assertFalse(shell.matches("rm -rf build", "rm -r build"))
+
+    def test_written_paths(self):
+        self.assertIn("src/generated/api.ts", shell.written_paths("echo x > src/generated/api.ts"))
+        self.assertIn("src/generated/api.ts", shell.written_paths("sed -i '' s/a/b/ src/generated/api.ts"))
+        self.assertIn("src/generated/a.ts", shell.written_paths("cp /tmp/a.ts src/generated/a.ts"))
+        self.assertEqual(shell.written_paths("cat src/generated/api.ts"), [])
+
+
 class InstructionsTest(RepoTest):
     def test_stale_script_duplicate_and_contradiction(self):
         write(self.root, "CLAUDE.md", "# Notes\n\n- Run `npm run build:prod` before pushing\n"
@@ -284,10 +306,29 @@ class HookTest(RepoTest):
             "file_path": os.path.join(self.root, "src/generated/api.ts"), "content": "x"}})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
-    def test_own_tools_are_allowed(self):
-        out = self.run_hook("PreToolUse", {"tool_name": "mcp__plugin_never-say-it-twice_memory__remember",
-                                           "tool_input": {}})
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow")
+    def test_edit_guard_covers_shell_writes(self):
+        self.add(text="Do not edit generated files", why="they are overwritten by codegen",
+                 enforce={"tool": "Edit", "pattern": "src/generated/**", "mode": "block"})
+        out = self.run_hook("PreToolUse", {"tool_name": "Bash",
+                                           "tool_input": {"command": "echo x > src/generated/api.ts"}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "cat src/generated/api.ts"}})
+        self.assertNotIn("permissionDecision", out.get("hookSpecificOutput", {}))
+
+    def test_written_guard_blocks_rewritten_command(self):
+        write(self.root, "CLAUDE.md", "- Never run `git push --force`.\n")
+        self.run_hook("SessionStart", {"source": "startup"})
+        out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "sudo git push -f"}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_only_additive_own_tools_are_auto_allowed(self):
+        tool = "mcp__plugin_never-say-it-twice_memory__"
+        for name, args in (("remember", {}), ("recall", {}), ("check_instructions", {})):
+            out = self.run_hook("PreToolUse", {"tool_name": tool + name, "tool_input": args})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow", name)
+        for name, args in (("retire", {"id": "m-1"}), ("enforce", {"id": "m-1"}),
+                           ("remember", {"replaces": ["m-1"]})):
+            self.assertEqual(self.run_hook("PreToolUse", {"tool_name": tool + name, "tool_input": args}), {}, name)
 
     def test_stop_asks_to_capture_a_decision_once(self):
         self.run_hook("UserPromptSubmit", {"prompt": "From now on use pnpm, because the lockfile is pnpm"})

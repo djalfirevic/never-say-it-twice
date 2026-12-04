@@ -49,6 +49,9 @@ ENFORCE_SCHEMA = {
                  "description": "Bash: pattern is a regex on the command. Edit: pattern is a path glob (covers "
                                 "Edit, Write, MultiEdit, NotebookEdit)"},
         "pattern": {"type": "string"},
+        "command": {"type": "string", "description": "Bash only, preferred: the forbidden command itself, e.g. "
+                                                    "'git push --force'. It is matched on the parsed command line, "
+                                                    "so sudo, bash -c, flag order and -f/--force do not get around it"},
         "mode": {"type": "string", "enum": list(store.ENFORCE_MODES)},
     },
     "required": ["tool", "pattern"],
@@ -109,7 +112,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"id": {"type": "string"}, "tool": ENFORCE_SCHEMA["properties"]["tool"],
-                           "pattern": {"type": "string"}, "mode": ENFORCE_SCHEMA["properties"]["mode"]},
+                           "pattern": {"type": "string"}, "command": ENFORCE_SCHEMA["properties"]["command"],
+                           "mode": ENFORCE_SCHEMA["properties"]["mode"]},
             "required": ["id", "tool", "pattern"],
         },
     },
@@ -178,7 +182,8 @@ def tool_retire(args):
 
 def tool_enforce(args):
     memory = store.set_enforce(project_dir(), args.get("id", ""),
-                               {"tool": args.get("tool"), "pattern": args.get("pattern"), "mode": args.get("mode")})
+                               {"tool": args.get("tool"), "pattern": args.get("pattern"),
+                                "command": args.get("command"), "mode": args.get("mode")})
     return "Now guarding %s (%s): %s" % (memory["id"], memory["enforce"]["mode"], memory["text"]), False
 
 
