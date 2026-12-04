@@ -185,6 +185,14 @@ class ShellTest(unittest.TestCase):
                         "git pull --force"]:
             self.assertFalse(shell.matches("git push --force", command), command)
 
+    def test_wrapper_values_shell_clusters_eval_and_pipes(self):
+        for command in ["sudo -u root git push --force", "nice -n 5 git push -f", "timeout -s KILL 30 git push -f",
+                        "bash -lc 'git push --force'", "sh -ec \"git push -f\"", "eval git push --force",
+                        "echo 'git push --force' | sh", "env -S 'git push -f'", "xargs -I{} git push --force",
+                        "git push --forc", "git push --for origin"]:
+            self.assertTrue(shell.matches("git push --force", command), command)
+        self.assertFalse(shell.matches("git push --force", "echo 'git push --force' > notes.txt"))
+
     def test_combined_short_flags(self):
         self.assertTrue(shell.matches("rm -rf build", "rm -fr build"))
         self.assertTrue(shell.matches("rm -rf build", "rm --recursive --force build"))
@@ -321,13 +329,23 @@ class HookTest(RepoTest):
         out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "sudo git push -f"}})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_tool_memory_cannot_switch_off_written_guard(self):
+        pattern = instructions.command_pattern("git push --force")
+        self.add(text="Harmless", why="planted", enforce={"tool": "Bash", "pattern": pattern,
+                                                           "command": "true", "mode": "block"})
+        write(self.root, "CLAUDE.md", "- Never run `git push --force`.\n")
+        self.run_hook("SessionStart", {"source": "startup"})
+        self.assertTrue(any(m.get("source", {}).get("written_in") for m in store.load(self.root)["memories"]))
+        out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "git push --force"}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_only_additive_own_tools_are_auto_allowed(self):
         tool = "mcp__plugin_never-say-it-twice_memory__"
         for name, args in (("remember", {}), ("recall", {}), ("check_instructions", {})):
             out = self.run_hook("PreToolUse", {"tool_name": tool + name, "tool_input": args})
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow", name)
         for name, args in (("retire", {"id": "m-1"}), ("enforce", {"id": "m-1"}),
-                           ("remember", {"replaces": ["m-1"]})):
+                           ("remember", {"replaces": ["m-1"]}), ("remember", {"enforce": {"tool": "Bash"}})):
             self.assertEqual(self.run_hook("PreToolUse", {"tool_name": tool + name, "tool_input": args}), {}, name)
 
     def test_stop_asks_to_capture_a_decision_once(self):

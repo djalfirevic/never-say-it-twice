@@ -103,12 +103,15 @@ def sync_written_guards(root):
     if not found:
         return []
     # Skip commands already guarded, and guards someone retired on purpose (not just because the line went away).
+    # Only written guards count as "already guarded": a memory added through the tools with the same pattern
+    # must not be able to stand in for (and so switch off) the guard that the instruction file asks for.
     archived = [m for m in store.load_archive(root)["memories"] if m.get("retired_because") != LINE_GONE]
-    existing = {(m.get("enforce") or {}).get("pattern") for m in store.load(root)["memories"] + archived}
+    existing = {((m.get("enforce") or {}).get("pattern"), (m.get("enforce") or {}).get("command"))
+                for m in store.load(root)["memories"] + archived if m.get("source", {}).get("written_in")}
     added = []
     for where, line, command in found:
         pattern = instructions.command_pattern(command)
-        if pattern in existing:
+        if (pattern, command) in existing:
             continue
         rel, _, number = where.rpartition(":")
         author, when = gitutil.blame_line(root, rel, int(number)) if number.isdigit() else (None, None)
@@ -126,7 +129,7 @@ def sync_written_guards(root):
                 "applies_to": "any shell command that runs `%s`" % command,
                 "enforce": {"tool": "Bash", "pattern": pattern, "command": command, "mode": "remind"},
             })
-            existing.add(pattern)
+            existing.add((pattern, command))
             added.append(memory)
         except store.StoreError:
             continue
@@ -253,8 +256,9 @@ def _touched_paths(root, tool_name, tool_input):
 def _command_hits(enforce, command):
     """A guarded command matches on the parsed command line, so wrappers, `bash -c`, flag order and short/long
     flags do not get around it. A plain regex guard is tried on the whole line and on each simple command."""
-    if enforce.get("command"):
-        return shell.matches(enforce["command"], command)
+    # The parser can only widen a guard: the regex is always checked too, so no `command` value can narrow it.
+    if enforce.get("command") and shell.matches(enforce["command"], command):
+        return True
     return any(scope.safe_search(enforce["pattern"], text) for text in [command] + shell.segments_text(command))
 
 
@@ -265,7 +269,8 @@ def on_pre_tool(payload, root, session):
         # Only calls that add or read are approved without a prompt. Retiring, replacing or re-guarding a rule
         # weakens what is kept, so those go through the person's normal permission settings.
         name = tool_name[len(TOOL_PREFIX):]
-        if name in ("recall", "check_instructions") or (name == "remember" and not tool_input.get("replaces")):
+        additive = name == "remember" and not tool_input.get("replaces") and not tool_input.get("enforce")
+        if name in ("recall", "check_instructions") or additive:
             emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                          "permissionDecisionReason": "never-say-it-twice: adds to or reads memory"}})
         return
